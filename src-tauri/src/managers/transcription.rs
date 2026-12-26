@@ -425,6 +425,12 @@ impl TranscriptionManager {
         );
     }
 
+    /// Whether a model load is in progress.
+    #[cfg(not(target_os = "macos"))]
+    pub fn is_model_loading(&self) -> bool {
+        *self.is_loading.lock().unwrap() && !self.is_model_loaded()
+    }
+
     /// Atomically check whether a model load is in progress and, if not, mark
     /// one as starting. Returns a [`LoadingGuard`] whose [`Drop`] impl will
     /// clear the flag and wake waiters. Returns `None` if a load is already in

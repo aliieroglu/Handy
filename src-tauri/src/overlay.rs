@@ -410,48 +410,227 @@ fn place_windows_overlay(
 /// Label of the recording overlay window.
 const OVERLAY_LABEL: &str = "recording_overlay";
 
-/// Serializes [`sync_recording_overlay`], so a quick off/on/off of the overlay
-/// setting can't leave the window in the wrong state.
+/// Serializes building and destroying the overlay window.
 static OVERLAY_WINDOW_SYNC: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-/// Makes the overlay window exist exactly while the overlay is enabled.
+/// Makes the overlay window match the settings. Call it at startup and whenever
+/// `overlay_style` or `low_memory_mode` changes, off the main thread once the
+/// app runs.
 ///
-/// The overlay is a webview of its own (on Linux a separate WebKitWebProcess),
-/// and with `OverlayStyle::None`, the Linux default, nothing is ever shown in
-/// it. So it is created when the overlay is turned on and destroyed when it is
-/// turned off. Call it at startup and whenever `overlay_style` changes; it may
-/// run on any thread.
-///
-/// macOS keeps creating the panel once at startup, whatever the setting.
+/// Normally the window is created once and kept hidden, so it shows at once.
+/// But it is a webview of its own, and an idle one costs tens of megabytes
+/// (plus the browser processes it keeps alive), so in the low memory mode it
+/// exists only around its use: [`defer_until_ready`] builds it for the first
+/// state shown and [`destroy_overlay_when_idle`] removes it again.
 pub fn sync_recording_overlay(app_handle: &AppHandle) {
+    let settings = settings::get_settings(app_handle);
+
+    #[cfg(not(target_os = "macos"))]
+    if settings.closes_idle_windows() {
+        if settings.overlay_style == OverlayStyle::None {
+            OVERLAY_SESSION_SHOWING.store(false, Ordering::SeqCst);
+            destroy_overlay_window(app_handle, None);
+        } else {
+            destroy_overlay_when_idle(app_handle);
+        }
+        return;
+    }
+
+    #[cfg(target_os = "macos")]
+    let _ = settings;
+    ensure_overlay_window(app_handle);
+}
+
+/// Creates the overlay window if it doesn't exist.
+fn ensure_overlay_window(app_handle: &AppHandle) {
     let _guard = OVERLAY_WINDOW_SYNC
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let existing = app_handle.get_webview_window(OVERLAY_LABEL);
-
-    #[cfg(target_os = "macos")]
-    if existing.is_none() {
+    if app_handle.get_webview_window(OVERLAY_LABEL).is_none() {
         create_recording_overlay(app_handle);
     }
+}
 
-    #[cfg(not(target_os = "macos"))]
+/// How long the overlay window outlives its last use. Long enough that
+/// back-to-back dictations don't rebuild it each time.
+#[cfg(not(target_os = "macos"))]
+const OVERLAY_IDLE_LIFETIME: Duration = Duration::from_secs(60);
+
+/// What the overlay has to show once its page can listen. A webview takes a
+/// moment to load, and events emitted before then are lost.
+#[cfg(not(target_os = "macos"))]
+struct DeferredOverlay {
+    /// The page of the current window has registered its listeners.
+    page_ready: bool,
+    state: Option<String>,
+    notice: Option<Notice>,
+    recording_ready: bool,
+}
+
+#[cfg(not(target_os = "macos"))]
+static DEFERRED_OVERLAY: std::sync::Mutex<DeferredOverlay> =
+    std::sync::Mutex::new(DeferredOverlay {
+        page_ready: false,
+        state: None,
+        notice: None,
+        recording_ready: false,
+    });
+
+#[cfg(not(target_os = "macos"))]
+fn deferred_overlay() -> std::sync::MutexGuard<'static, DeferredOverlay> {
+    DEFERRED_OVERLAY
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// If the overlay's page can't be told about `state` yet, remembers it, makes
+/// sure the window is being built and returns true.
+#[cfg(not(target_os = "macos"))]
+fn defer_until_ready(app_handle: &AppHandle, state: &str) -> bool {
     {
-        let enabled = settings::get_settings(app_handle).overlay_style != OverlayStyle::None;
-        match (enabled, existing) {
-            (true, None) => create_recording_overlay(app_handle),
-            (false, Some(window)) => {
-                // A delayed hide may still hold a clone of the window; acting
-                // on a destroyed window only returns an error it ignores.
-                OVERLAY_SESSION_SHOWING.store(false, Ordering::SeqCst);
-                crate::utils::terminate_webview_process(&window);
-                match window.destroy() {
-                    Ok(()) => debug!("Recording overlay window destroyed (overlay is off)"),
-                    Err(e) => log::error!("Failed to destroy recording overlay window: {}", e),
-                }
+        let mut deferred = deferred_overlay();
+        // Under the lock, so that `destroy_overlay_window` either sees this
+        // show or has already marked the page as gone.
+        OVERLAY_SHOW_GENERATION.fetch_add(1, Ordering::SeqCst);
+        if deferred.page_ready {
+            return false;
+        }
+        if state == "recording" || state == "streaming" {
+            deferred.recording_ready = false;
+        }
+        deferred.state = Some(state.to_string());
+    }
+
+    // Building a webview on the main thread deadlocks on Windows.
+    let app = app_handle.clone();
+    std::thread::spawn(move || ensure_overlay_window(&app));
+    true
+}
+
+/// Shows whatever was requested while the overlay's page was loading. The page
+/// emits `overlay-ready` once its listeners are registered.
+#[cfg(not(target_os = "macos"))]
+pub fn listen_for_overlay_ready(app_handle: &AppHandle) {
+    use tauri::Listener;
+
+    let app = app_handle.clone();
+    app_handle.listen_any("overlay-ready", move |_| {
+        let handle = app.clone();
+        // On the main thread, in order with the events that weren't deferred.
+        let _ = app.run_on_main_thread(move || {
+            let (state, notice, recording_ready) = {
+                let mut deferred = deferred_overlay();
+                deferred.page_ready = true;
+                (
+                    deferred.state.take(),
+                    deferred.notice.take(),
+                    std::mem::take(&mut deferred.recording_ready),
+                )
+            };
+            let Some(state) = state else {
+                // The session ended before the page loaded.
+                destroy_overlay_when_idle(&handle);
+                return;
+            };
+            if let Some(notice) = notice {
+                let _ = handle.emit_to(OVERLAY_LABEL, "overlay-notice", notice);
             }
-            _ => {}
+            replay_model_loading(&handle);
+            show_overlay_state_on_main(&handle, &state);
+            if recording_ready {
+                let _ = handle.emit_to(OVERLAY_LABEL, "recording-ready", ());
+            }
+        });
+    });
+}
+
+/// Tells a page that has just loaded about a model load that started before it
+/// could listen, so that a slow one is still announced.
+#[cfg(not(target_os = "macos"))]
+fn replay_model_loading(app_handle: &AppHandle) {
+    use crate::managers::transcription::{ModelStateEvent, TranscriptionManager};
+
+    let Some(transcription) = app_handle.try_state::<std::sync::Arc<TranscriptionManager>>() else {
+        return;
+    };
+    let emit = |event_type: &str| {
+        let event = ModelStateEvent {
+            event_type: event_type.to_string(),
+            model_id: None,
+            model_name: None,
+            error: None,
+        };
+        let _ = app_handle.emit_to(OVERLAY_LABEL, "model-state-changed", event);
+    };
+    if transcription.is_model_loading() {
+        emit("loading_started");
+        // The load may have ended, with its own event, just before this one.
+        if !transcription.is_model_loading() {
+            emit("loading_completed");
         }
     }
+}
+
+/// In the low memory mode, destroys the overlay window after
+/// [`OVERLAY_IDLE_LIFETIME`], unless something is shown in it before that.
+#[cfg(not(target_os = "macos"))]
+fn destroy_overlay_when_idle(app_handle: &AppHandle) {
+    if !settings::get_settings(app_handle).closes_idle_windows() {
+        return;
+    }
+    let scheduled_at = OVERLAY_SHOW_GENERATION.load(Ordering::SeqCst);
+    let app = app_handle.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(OVERLAY_IDLE_LIFETIME);
+        // The mode may have been turned off meanwhile.
+        if settings::get_settings(&app).closes_idle_windows() {
+            destroy_overlay_window(&app, Some(scheduled_at));
+        }
+    });
+}
+
+/// Destroys the overlay window. With a generation, only if it is hidden and
+/// nothing has been shown since. Must not run on the main thread, which has to process the
+/// destruction this waits for.
+#[cfg(not(target_os = "macos"))]
+fn destroy_overlay_window(app_handle: &AppHandle, only_if_generation: Option<u64>) {
+    let _guard = OVERLAY_WINDOW_SYNC
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let Some(window) = app_handle.get_webview_window(OVERLAY_LABEL) else {
+        return;
+    };
+    // The mode can be turned on in the middle of a long recording. Hiding the
+    // overlay schedules this again.
+    if only_if_generation.is_some() && window.is_visible().unwrap_or(false) {
+        return;
+    }
+    {
+        let mut deferred = deferred_overlay();
+        if only_if_generation
+            .is_some_and(|generation| generation != OVERLAY_SHOW_GENERATION.load(Ordering::SeqCst))
+        {
+            return;
+        }
+        deferred.page_ready = false;
+    }
+
+    crate::utils::terminate_webview_process(&window);
+    if let Err(e) = window.destroy() {
+        log::error!("Failed to destroy recording overlay window: {}", e);
+        return;
+    }
+    // The label is free only once the event loop has handled this. Wait while
+    // holding the lock, so that the next show builds a new window instead of
+    // finding this one.
+    for _ in 0..200 {
+        if app_handle.get_webview_window(OVERLAY_LABEL).is_none() {
+            debug!("Recording overlay window destroyed");
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    log::warn!("Recording overlay window is still there after being destroyed");
 }
 
 /// Creates the recording overlay window and keeps it hidden by default.
@@ -610,11 +789,17 @@ fn show_overlay_state(app_handle: &AppHandle, state: &str) {
 }
 
 fn show_overlay_state_on_main(app_handle: &AppHandle, state: &str) {
+    #[cfg(not(target_os = "macos"))]
+    if defer_until_ready(app_handle, state) {
+        return;
+    }
+
     // Size the overlay for this state (compact vs. streaming), then position it.
     let (width, height) = overlay_dimensions(state);
     if let Some(overlay_window) = app_handle.get_webview_window("recording_overlay") {
         // Invalidate any delayed hide still in flight from a previous session
-        // (see `hide_recording_overlay`).
+        // (see `hide_recording_overlay`). Elsewhere `defer_until_ready` did it.
+        #[cfg(target_os = "macos")]
         OVERLAY_SHOW_GENERATION.fetch_add(1, Ordering::SeqCst);
 
         #[cfg(target_os = "linux")]
@@ -708,6 +893,14 @@ pub fn emit_recording_ready(app_handle: &AppHandle) {
     // and then get reset back to the arming state by the frontend.
     let handle = app_handle.clone();
     let _ = app_handle.run_on_main_thread(move || {
+        #[cfg(not(target_os = "macos"))]
+        {
+            let mut deferred = deferred_overlay();
+            if !deferred.page_ready {
+                deferred.recording_ready = true;
+                return;
+            }
+        }
         let _ = handle.emit_to("recording_overlay", "recording-ready", ());
     });
 }
@@ -747,7 +940,21 @@ pub fn show_overlay_notice(app_handle: &AppHandle, notice: &Notice) {
     let notice = notice.clone();
     // On the main thread for the same reason as show_overlay_state.
     let _ = app_handle.run_on_main_thread(move || {
-        let _ = handle.emit_to("recording_overlay", "overlay-notice", notice);
+        #[cfg(not(target_os = "macos"))]
+        let notice = {
+            let mut deferred = deferred_overlay();
+            if deferred.page_ready {
+                Some(notice)
+            } else {
+                deferred.notice = Some(notice);
+                None
+            }
+        };
+        #[cfg(target_os = "macos")]
+        let notice = Some(notice);
+        if let Some(notice) = notice {
+            let _ = handle.emit_to("recording_overlay", "overlay-notice", notice);
+        }
         show_overlay_state_on_main(&handle, state);
 
         let generation = OVERLAY_SHOW_GENERATION.load(Ordering::SeqCst);
@@ -843,6 +1050,13 @@ static OVERLAY_SESSION_LIVE: AtomicBool = AtomicBool::new(false);
 pub fn hide_recording_overlay(app_handle: &AppHandle) {
     OVERLAY_SESSION_SHOWING.store(false, Ordering::SeqCst);
     OVERLAY_SESSION_LIVE.store(false, Ordering::SeqCst);
+    #[cfg(not(target_os = "macos"))]
+    {
+        let mut deferred = deferred_overlay();
+        deferred.state = None;
+        deferred.notice = None;
+        deferred.recording_ready = false;
+    }
     // Always hide the overlay regardless of settings - if setting was changed while recording,
     // we still want to hide it properly
     if let Some(overlay_window) = app_handle.get_webview_window("recording_overlay") {
@@ -861,6 +1075,8 @@ pub fn hide_recording_overlay(app_handle: &AppHandle) {
                 return;
             }
             let _ = window_clone.hide();
+            #[cfg(not(target_os = "macos"))]
+            destroy_overlay_when_idle(window_clone.app_handle());
         });
     }
 }
@@ -886,8 +1102,7 @@ pub fn update_overlay_enabled_cache(enabled: bool) {
 pub fn emit_levels(app_handle: &AppHandle, levels: &[f32]) {
     // Skip emission when the overlay is disabled. On macOS the
     // recording_overlay panel is created at boot regardless of overlay_style
-    // (elsewhere it exists only while the overlay is on, see
-    // sync_recording_overlay), so without this guard a hidden overlay's
+    // (as elsewhere outside the low memory mode, see sync_recording_overlay), so without this guard a hidden overlay's
     // WebKit subprocess still processes every event. Each event drives some kind of WebKit
     // C++ allocation that accumulates without bound (mechanism not
     // directly characterized; see issue #1279 for the investigation).

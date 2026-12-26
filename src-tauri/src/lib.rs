@@ -112,21 +112,6 @@ fn build_console_filter() -> env_filter::Filter {
 /// Label of the settings window.
 const MAIN_WINDOW_LABEL: &str = "main";
 
-/// Whether the settings window exists only while it is open.
-///
-/// Its webview is the heaviest part of an idle Handy: on Linux WebKitGTK runs
-/// it in separate WebKitWebProcess and WebKitNetworkProcess processes, which
-/// take tens of megabytes and slow down startup, while most sessions never
-/// open the window. So it is built the first time it is shown and destroyed
-/// when closed, and the backend does at startup what the window's frontend
-/// would otherwise do (see `setup`).
-///
-/// macOS keeps the window for the whole run: its frontend checks the
-/// accessibility and microphone permissions at every launch, the Dock and the
-/// tray read the window's appearance, and the window is the source of the
-/// activation-policy logic in `on_window_event`.
-const LAZY_MAIN_WINDOW: bool = cfg!(not(target_os = "macos"));
-
 /// Serializes building the settings window, so that two quick tray clicks
 /// can't both try to create it.
 static MAIN_WINDOW_CREATION: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -220,15 +205,15 @@ fn reveal_main_window(app: &AppHandle, main_window: &tauri::WebviewWindow) {
     let _ = app;
 }
 
-/// Shows the settings window, building it first if it doesn't exist (see
-/// [`LAZY_MAIN_WINDOW`]).
+/// Shows the settings window, building it first if it doesn't exist, as with
+/// the low memory mode on (see [`settings::AppSettings::closes_idle_windows`]).
 fn show_main_window(app: &AppHandle) {
     if let Some(main_window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
         reveal_main_window(app, &main_window);
         return;
     }
 
-    if !LAZY_MAIN_WINDOW {
+    if cfg!(target_os = "macos") {
         let webview_labels = app.webview_windows().keys().cloned().collect::<Vec<_>>();
         log::error!(
             "Main window not found. Webview labels: {:?}",
@@ -264,14 +249,14 @@ fn show_main_window(app: &AppHandle) {
 }
 
 /// Whether the settings window's frontend has to run at startup even if the
-/// window stays hidden.
+/// window stays hidden. It always does unless the low memory mode is on.
 ///
 /// For a returning user the frontend checks the macOS / Windows permissions
 /// and whether the selected model needs migrating, and reveals the window for
 /// either; otherwise it only initializes Enigo and the shortcuts. A first run
 /// goes through onboarding there. See `checkOnboardingStatus` in `App.tsx`.
 fn main_window_needed_at_startup(app: &AppHandle, settings: &settings::AppSettings) -> bool {
-    if !LAZY_MAIN_WINDOW || !settings.onboarding_completed {
+    if !settings.closes_idle_windows() || !settings.onboarding_completed {
         return true;
     }
     let retired_selected = app
@@ -543,7 +528,10 @@ fn initialize_core_logic(app_handle: &AppHandle) {
         settings::get_settings(app_handle).autostart_enabled,
     );
 
-    // Create the recording overlay window (hidden by default) if the overlay is on
+    // Builds the overlay window now, hidden, unless the low memory mode leaves
+    // that to the first recording.
+    #[cfg(not(target_os = "macos"))]
+    overlay::listen_for_overlay_ready(app_handle);
     overlay::sync_recording_overlay(app_handle);
 }
 
@@ -887,6 +875,7 @@ pub fn run(cli_args: CliArgs) {
             shortcut::change_mute_while_recording_setting,
             shortcut::change_append_trailing_space_setting,
             shortcut::change_lazy_stream_close_setting,
+            shortcut::change_low_memory_mode_setting,
             shortcut::change_vad_enabled_setting,
             shortcut::change_long_form_chunking_setting,
             shortcut::change_vad_backend_setting,
@@ -1221,8 +1210,8 @@ pub fn run(cli_args: CliArgs) {
             let should_force_show = should_force_show_permissions_window(&app_handle);
             let show_at_startup = should_force_show || !tray::starts_hidden(&settings, &cli_args);
 
-            // The settings window is otherwise built only when first shown
-            // (see LAZY_MAIN_WINDOW).
+            // In the low memory mode the settings window is otherwise built only
+            // when first shown.
             let frontend_needed = main_window_needed_at_startup(&app_handle, &settings);
             if show_at_startup || frontend_needed {
                 build_main_window(&app_handle)?;
@@ -1267,7 +1256,9 @@ pub fn run(cli_args: CliArgs) {
                     return;
                 }
 
-                if LAZY_MAIN_WINDOW && window.label() == MAIN_WINDOW_LABEL {
+                if window.label() == MAIN_WINDOW_LABEL
+                    && get_settings(window.app_handle()).closes_idle_windows()
+                {
                     // Let it close, which destroys the webview. The next
                     // show_main_window builds it again, and
                     // RunEvent::ExitRequested below keeps the app running.

@@ -481,6 +481,10 @@
         "label": "在轉錄之間保持麥克風開啟",
         "description": "錄音停止後保持麥克風串流開啟30秒，減少連續轉錄時的延遲。啟用時可能會降低藍牙音訊品質。"
       },
+      "lowMemoryMode": {
+        "label": "低記憶體模式",
+        "description": "不使用時完全關閉設定視窗和錄音懸浮窗，而不是將它們隱藏在記憶體中。閒置一段時間後，懸浮窗可能會晚約半秒出現。"
+      },
       "airpodsMode": {
         "label": "AirPods 模式",
         "description": "當 iPhone 正在播放音訊時，自動將 AirPods 切換到 Mac 進行轉錄。否則錄音可能會是靜音的。"

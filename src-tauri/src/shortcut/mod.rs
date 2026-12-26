@@ -1414,6 +1414,19 @@ pub fn change_lazy_stream_close_setting(app: AppHandle, enabled: bool) -> Result
 
 #[tauri::command]
 #[specta::specta]
+pub fn change_low_memory_mode_setting(app: AppHandle, enabled: bool) -> Result<(), String> {
+    let mut settings = settings::get_settings(&app);
+    settings.low_memory_mode = enabled;
+    settings::write_settings(&app, settings);
+
+    // The settings window follows the setting when it is next closed. Off this
+    // (main) thread, like change_overlay_style_setting.
+    std::thread::spawn(move || crate::overlay::sync_recording_overlay(&app));
+    Ok(())
+}
+
+#[tauri::command]
+#[specta::specta]
 pub fn change_vad_enabled_setting(app: AppHandle, enabled: bool) -> Result<(), String> {
     let mut settings = settings::get_settings(&app);
     settings.vad_enabled = enabled;

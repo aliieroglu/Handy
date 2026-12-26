@@ -481,6 +481,10 @@
         "label": "Mikrofon zwischen Transkriptionen offen halten",
         "description": "Hält den Mikrofon-Stream nach dem Aufnahmestopp 30 Sekunden lang offen, um die Latenz bei aufeinanderfolgenden Transkriptionen zu verringern. Kann die Bluetooth-Audioqualität beeinträchtigen."
       },
+      "lowMemoryMode": {
+        "label": "Speichersparmodus",
+        "description": "Schließt das Einstellungsfenster und das Aufnahme-Overlay vollständig, wenn sie nicht verwendet werden, statt sie verborgen im Speicher zu halten. Nach einer Pause kann das Overlay etwa eine halbe Sekunde später erscheinen."
+      },
       "airpodsMode": {
         "label": "AirPods-Modus",
         "description": "Schaltet AirPods für die Transkription automatisch auf den Mac um, wenn ein iPhone Audio wiedergibt. Andernfalls können Aufnahmen stumm bleiben."

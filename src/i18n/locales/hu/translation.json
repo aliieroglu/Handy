@@ -481,6 +481,10 @@
         "label": "Mikrofon nyitva tartása átírások között",
         "description": "A felvétel leállítása után 30 másodpercig nyitva tartja a mikrofont, így gyorsabb az egymás utáni átírás. Amíg aktív, ronthatja a Bluetooth-hangminőséget."
       },
+      "lowMemoryMode": {
+        "label": "Memóriatakarékos mód",
+        "description": "Teljesen bezárja a beállítások ablakát és a felvétel lebegő jelzőjét, amikor nincsenek használatban, ahelyett hogy rejtve a memóriában tartaná őket. Szünet után a lebegő jelző körülbelül fél másodperccel később jelenhet meg."
+      },
       "airpodsMode": {
         "label": "AirPods mód",
         "description": "Átíráskor automatikusan a Macre váltja az AirPodsot, ha egy iPhone hangot játszik le. Enélkül a felvételek némák lehetnek."

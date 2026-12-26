@@ -2598,6 +2598,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "transcribe-cpp",
+ "webkit2gtk",
  "webkit2gtk-sys",
  "webview2-com",
  "whatlang",

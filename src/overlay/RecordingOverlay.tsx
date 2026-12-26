@@ -1,4 +1,4 @@
-import { listen } from "@tauri-apps/api/event";
+import { emit, listen } from "@tauri-apps/api/event";
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import "./RecordingOverlay.css";
@@ -202,6 +202,10 @@ const RecordingOverlay: React.FC = () => {
           }
         },
       );
+
+      // The window may have been built for a session that is already running;
+      // the backend holds back what it has to show until now.
+      await emit("overlay-ready");
 
       return () => {
         unlistenNotice();

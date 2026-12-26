@@ -481,6 +481,10 @@
         "label": "Pozostaw mikrofon otwarty między transkrypcjami",
         "description": "Utrzymuje strumień mikrofonu otwarty przez 30 sekund po zatrzymaniu nagrywania, zmniejszając opóźnienie przy kolejnych transkrypcjach. Może pogorszyć jakość dźwięku Bluetooth."
       },
+      "lowMemoryMode": {
+        "label": "Tryb oszczędzania pamięci",
+        "description": "Całkowicie zamyka okno ustawień i nakładkę nagrywania, gdy nie są używane, zamiast trzymać je ukryte w pamięci. Po przerwie nakładka może pojawić się około pół sekundy później."
+      },
       "airpodsMode": {
         "label": "Tryb AirPods",
         "description": "Automatycznie przełącza AirPods na Maca do transkrypcji, gdy iPhone odtwarza dźwięk. Bez tego nagrania mogą pozostać ciche."

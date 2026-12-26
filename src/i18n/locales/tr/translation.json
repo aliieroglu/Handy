@@ -481,6 +481,10 @@
         "label": "Transkripsiyonlar Arasında Mikrofonu Açık Tut",
         "description": "Kayıt durdurulduktan sonra mikrofon akışını 30 saniye açık tutar, ardışık transkripsiyonlarda gecikmeyi azaltır. Etkinken Bluetooth ses kalitesini düşürebilir."
       },
+      "lowMemoryMode": {
+        "label": "RAM Tasarrufu",
+        "description": "Ayarlar penceresini ve kayıt sırasındaki ekran katmanını bellekte gizli tutmak yerine kullanılmadıklarında tamamen kapatır. Bir aradan sonra ekran katmanı yaklaşık yarım saniye geç görünebilir."
+      },
       "airpodsMode": {
         "label": "AirPods Modu",
         "description": "Bir iPhone ses çalarken yazıya dökme için AirPods'u otomatik olarak Mac'e geçirir. Bu olmadan kayıtlar sessiz çıkabilir."

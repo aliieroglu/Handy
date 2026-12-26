@@ -509,6 +509,11 @@ pub struct AppSettings {
     pub experimental_enabled: bool,
     #[serde(default)]
     pub lazy_stream_close: bool,
+    /// Experimental, not on macOS: build the settings window and the recording
+    /// overlay only while they are used, instead of keeping both webviews
+    /// hidden in memory. See [`AppSettings::closes_idle_windows`].
+    #[serde(default)]
+    pub low_memory_mode: bool,
     /// Experimental, macOS only: move a Bluetooth headset (AirPods) to this
     /// Mac while recording, so its microphone does not return silence while
     /// another Apple device is playing through it.
@@ -1056,6 +1061,7 @@ pub fn get_default_settings() -> AppSettings {
         theme: default_theme(),
         experimental_enabled: false,
         lazy_stream_close: false,
+        low_memory_mode: false,
         airpods_mode: false,
         keyboard_implementation: KeyboardImplementation::default(),
         show_tray_icon: default_show_tray_icon(),
@@ -1090,6 +1096,16 @@ impl Default for AppSettings {
 pub const LANGUAGE_DETECTION_WINDOW_SECS: std::ops::RangeInclusive<u32> = 2..=30;
 
 impl AppSettings {
+    /// Whether hidden windows are closed to free their memory.
+    ///
+    /// macOS always keeps them: its frontend checks the accessibility and
+    /// microphone permissions at every launch, the Dock and the tray read the
+    /// settings window's appearance, and that window is the source of the
+    /// activation-policy logic in `on_window_event`.
+    pub fn closes_idle_windows(&self) -> bool {
+        cfg!(not(target_os = "macos")) && self.low_memory_mode
+    }
+
     /// Samples (16 kHz) of speech the language detector hears.
     pub fn language_detection_window_samples(&self) -> usize {
         let (min, max) = LANGUAGE_DETECTION_WINDOW_SECS.into_inner();
@@ -1674,6 +1690,10 @@ mod tests {
         assert_eq!(settings.log_level, LogLevel::Debug);
         assert_eq!(settings.sound_theme, SoundTheme::Pop);
         assert!(settings.filler_word_removal_enabled);
+        assert!(
+            !settings.low_memory_mode,
+            "windows stay loaded for settings saved before the option existed"
+        );
         assert_eq!(settings.vad_backend, VadBackend::Silero);
         assert!(
             settings.long_form_chunking,

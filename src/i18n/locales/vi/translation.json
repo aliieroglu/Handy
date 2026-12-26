@@ -481,6 +481,10 @@
         "label": "Giữ micro mở giữa các lần phiên âm",
         "description": "Giữ luồng micro mở trong 30 giây sau khi dừng ghi âm, giảm độ trễ khi phiên âm liên tiếp. Có thể làm giảm chất lượng âm thanh Bluetooth khi đang hoạt động."
       },
+      "lowMemoryMode": {
+        "label": "Chế độ tiết kiệm bộ nhớ",
+        "description": "Đóng hoàn toàn cửa sổ cài đặt và lớp phủ ghi âm khi không sử dụng, thay vì giữ chúng ẩn trong bộ nhớ. Sau một lúc không dùng, lớp phủ có thể xuất hiện chậm khoảng nửa giây."
+      },
       "airpodsMode": {
         "label": "Chế độ AirPods",
         "description": "Tự động chuyển AirPods sang máy Mac để phiên âm khi iPhone đang phát âm thanh. Nếu không, bản ghi có thể bị im lặng."
